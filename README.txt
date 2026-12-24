@@ -1,0 +1,6 @@
+AURUM v0.3 — local research only. No orders, no credentials, no Render changes.
+Copy backtest.py into the original aurum-ai folder. analytics.py is the unchanged v0.2 dependency; copy only if missing. Install numpy into the existing venv if needed.
+Example (hypothetical costs, not verified Axi fees):
+.\.venv\Scripts\python.exe backtest.py --timeframe M15 --bars 20000 --slippage 0.05 --commission 0.10
+Run separately for M5, H1, H4 with distinct --out folders. MT5 may return fewer bars than requested; increase Max bars in chart and load history if needed.
+Each strategy is independent, one trade at a time, next candle open, 1.5 ATR stop, 2R target, max 48 bars, 60-bar lookback. Uses closed bars and chronological 70/30 split, no optimization. Bid OHLC with historical bar spread proxy, fixed slippage and round-trip commission per ounce in price units. Same-bar stop wins ambiguity; no tick-level fill guarantee. No swaps, margin, lot rounding, account balance or portfolio simulation. R = net P/L divided by initial stop distance; not percent return. Profit factor null when no losses. Holdout is not proof of future performance; avoid repeatedly tuning on it. Not the combined live supervisor. No dashboard integration yet.
