@@ -1,0 +1,3 @@
+const assert=require('node:assert/strict');const {parseTrades,stats,bootstrap,review}=require('./static/validation.js');
+assert.equal(stats([2,-1,-1,2]).dd,2);assert.equal(stats([2,-1]).pf,2);assert.equal(stats([]).mean,null);assert.equal(bootstrap([1]),null);assert.deepEqual(bootstrap(Array(40).fill(1)),{net05:40,dd95:0,negative:0});
+const h='period,strategy,entry_time,exit_time,r\n';const rows=parseTrades(h+'development,A,1,2,2\nholdout,A,3,4,-1');assert.equal(review(rows,'A',.1).holdout.net,-1.1);assert.throws(()=>review(parseTrades(h+'development,A,1,5,2\nholdout,A,3,4,-1'),'A',0));assert.throws(()=>parseTrades(h+'holdout,A,3,4,NaN'));console.log('Validation tests passed');

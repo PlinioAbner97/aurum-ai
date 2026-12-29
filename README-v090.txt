@@ -1,0 +1,3 @@
+AURUM NEXUS v0.9 — Advanced Validation (local outcome audit)
+Replace static/index.html; add static/validation.js. Optional test: node test_validation_v090.js.
+Select one original backtest trades.csv per timeframe. CSV is processed locally, not uploaded. Extra cost defaults to 0.05 R, an illustrative stress increment beyond existing costs. Development and holdout must not overlap. Bootstrap and chronological slices are descriptive; full walk-forward re-fitting and independent unseen data are still required. No backend changes. Keep PAPER_ENABLED=false; bridge v0.8 update and calendar verification remain pending.
