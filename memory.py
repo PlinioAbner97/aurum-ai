@@ -1,15 +1,17 @@
 """Single-worker paper research ledger, persisted atomically as one JSON document."""
-import os,json,time,threading,math
+import os,json,time,threading,math,copy
 from urllib.request import Request,urlopen
 from datetime import datetime,timezone
 LOCK=threading.Lock()
 STATUS={'status':'Waiting for feed'}
+# Read once per process to limit Supabase egress; this process is the only writer.
+CACHE=None
 def request(method,body=None):
     url=os.environ['SUPABASE_URL'].rstrip('/')+'/rest/v1/aurum_memory?id=eq.1'
     key=os.environ['SUPABASE_SECRET_KEY']
-    headers={'apikey':key,'Content-Type':'application/json','Prefer':'return=representation'}
+    headers={'apikey':key,'Content-Type':'application/json','Prefer':'return=representation' if method=='GET' else 'return=minimal'}
     if not key.startswith('sb_secret_'): headers['Authorization']='Bearer '+key
-    with urlopen(Request(url,data=None if body is None else json.dumps(body,allow_nan=False).encode(),headers=headers,method=method),timeout=8) as r: return json.load(r)
+    with urlopen(Request(url,data=None if body is None else json.dumps(body,allow_nan=False).encode(),headers=headers,method=method),timeout=8) as r: return json.load(r) if method=='GET' else None
 def initial(): return dict(balance=50.,trades=[],open=None,decisions=[],day='',day_start=50.,last_signal='',last_bar=0)
 def advance(s,sup,bid,ask,now,bar,fresh,macro):
     day=datetime.fromtimestamp(now,timezone.utc).date().isoformat()
@@ -48,12 +50,16 @@ def report(s):
             x=agents.setdefault(a,dict(trades=0,pnl=0.,wins=0)); x['trades']+=1; x['pnl']+=t['pnl']; x['wins']+=int(t['pnl']>0)
     return dict(status='Connected',balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',learning='Collecting observational results; no automatic weight changes')
 def record(sup,bid,ask,now,bar,fresh,macro):
-    global STATUS
+    global STATUS,CACHE
     with LOCK:
         try:
-            rows=request('GET'); row=rows[0]; s=row['payload'] or initial(); before=json.dumps(s,sort_keys=True)
-            advance(s,sup,bid,ask,now,bar,fresh,macro)
-            if json.dumps(s,sort_keys=True)!=before or not row['payload']: request('PATCH',{'payload':s})
-            STATUS=report(s)
+            if CACHE is None:
+                payload=request('GET')[0]['payload']
+                if not payload: payload=initial(); request('PATCH',{'payload':payload})
+                CACHE=payload
+            s=advance(copy.deepcopy(CACHE),sup,bid,ask,now,bar,fresh,macro)
+            # The cache changes only after a successful write, so failed writes are retried.
+            if s!=CACHE: request('PATCH',{'payload':s}); CACHE=s
+            STATUS=report(CACHE)
         except Exception as e: STATUS={'status':'Memory unavailable: '+type(e).__name__}
 def status(): return dict(STATUS)
