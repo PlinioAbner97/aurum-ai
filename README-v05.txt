@@ -1,0 +1,4 @@
+Upload main.py, macro.py, macro_calendar.json and static/index.html. Keep supervisor.py and bridge unchanged.
+Optional Render environment variable FRED_API_KEY: obtain at https://fred.stlouisfed.org/docs/api/api_key.html . Do not commit key.
+Fed RSS and FRED are fetched in background every 15 minutes. Observation dates are shown; recent fetch does not mean live prices. No headline sentiment or DXY live feed.
+Calendar is manual: set verified_from and verified_until to ISO UTC timestamps spanning at most seven days, source to official calendar URL, and events to objects with name and time (ISO with offset). Include all relevant high-impact events, verify coverage before setting dates. Default blocks directional research setups; technical agents still run. Guard: 60 minutes before to 30 minutes after. No execution.

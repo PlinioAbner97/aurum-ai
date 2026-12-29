@@ -4,6 +4,8 @@ from analytics import evaluate
 from supervisor import decide
 from collections import deque
 import math
+import threading
+from macro import worker, snapshot, gate
 log=deque(maxlen=50)
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
@@ -11,6 +13,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pathlib import Path
 app=FastAPI(title='Aurum AI — research only')
+@app.on_event('startup')
+def start_macro():
+    threading.Thread(target=worker,daemon=True).start()
 root=Path(__file__).parent
 app.mount('/static',StaticFiles(directory=root/'static'),name='static')
 state={'status':'Waiting for MT5','agents':[], 'signal':'NO TRADE'}
@@ -31,6 +36,9 @@ def home(): return FileResponse(root/'static/index.html')
 def read():
     s=dict(state)
     if time.time()-s.get('received',0)>90: s.update(status='Feed offline or stale',signal='NO TRADE',setup=None,bias='NEUTRAL',agents=[],supervisor={'decision':'WAIT','reason':'Feed offline or stale','agents':[],'log':[]})
+    s['macro']=snapshot()
+    if s.get('supervisor') and s['macro']['blocked'] and s['supervisor'].get('decision') in ('BUY','SELL'):
+        s['supervisor']=gate(dict(s['supervisor']),s['macro']); s['setup']=None
     return s
 @app.post('/api/feed')
 def feed(data:Feed, x_bridge_token:str=Header(default='')):
@@ -57,6 +65,7 @@ def feed(data:Feed, x_bridge_token:str=Header(default='')):
     fresh=len(valid)==4 and all(data.frames.get(tf) and 0<=time.time()-data.frames[tf][-1].time<=seconds for tf,seconds in [('M5',900),('M15',2700),('H1',10800),('H4',43200)])
     bias=votes[0] if len(votes)==3 and len(set(votes))==1 else 'NEUTRAL'
     sup=decide(frames,data.bid,data.ask,fresh,time.time())
+    sup=gate(sup,snapshot())
     setup=sup['setup']
     signature=(sup['decision'],sup['reason'])
     if not log or tuple(log[-1]['signature'])!=signature:
