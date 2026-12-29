@@ -1,0 +1,1 @@
+v0.6.3.1 diagnostic hotfix. Replace macro.py and calendar_auto.py. No new environment variables. Check macro.bls_error in /api/state. Manual verification still required; BEA/FOMC automation not included. Keep PAPER_ENABLED=false. Tests use synthetic calendar only.

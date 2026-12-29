@@ -10,7 +10,7 @@ LOCK=threading.Lock()
 STATE={}
 SERIES={'Dollar index (broad, not DXY)':'DTWEXBGS','US 10-year real yield':'DFII10','Fed policy upper bound':'DFEDTARU','CPI':'CPIAUCSL','Payrolls':'PAYEMS','PCE price index':'PCEPI'}
 def fetch(url):
-    with urlopen(Request(url,headers={'User-Agent':'AurumResearch/0.5'}),timeout=8) as r:
+    with urlopen(Request(url,headers={'User-Agent':'Mozilla/5.0 (compatible; AurumResearch/0.6.3.1)'}),timeout=8) as r:
         return r.read(2_000_000)
 def refresh():
     key=os.getenv('FRED_API_KEY',''); out={}
@@ -27,9 +27,9 @@ def refresh():
         news=[dict(title=i.findtext('title',''),date=i.findtext('pubDate','')) for i in root.findall('.//item')[:8]]
         news_status='OK' if news else 'Unavailable'
     except Exception: news=[]; news_status='Unavailable'
-    try: bls=parse(fetch(URL)); bls_status='OK'
-    except Exception: bls=[]; bls_status='Unavailable'
-    with LOCK: STATE.update(bls=bls,bls_status=bls_status,updated=time.time(),series=out,news=news,news_status=news_status)
+    try: bls=parse(fetch(URL)); bls_status='OK'; bls_error=None
+    except Exception as exc: bls=[]; bls_status='Unavailable'; bls_error=f'{type(exc).__name__}: {exc}'[:300]
+    with LOCK: STATE.update(bls=bls,bls_status=bls_status,bls_error=bls_error,updated=time.time(),series=out,news=news,news_status=news_status)
 def worker():
     while True:
         refresh(); time.sleep(900)
@@ -47,7 +47,7 @@ def snapshot(now=None):
         start,end=stamp(raw['verified_from']),stamp(raw['verified_until'])
         events=[dict(name=e['name'],time=e['time'],ts=stamp(e['time'])) for e in raw['events']]
         s['events']=[e for e in events if now-1800<=e['ts']<=now+86400]
-        if start<=now<=end and end-start<=7*86400 and raw.get('source'):
+        if start<=now-1800 and now+3600<=end and end-start<=7*86400 and raw.get('source'):
             s['calendar_status']='Manually verified'; s['blocked']=False; s['reason']='No scheduled event in guard window'
             if any(-1800<=e['ts']-now<=3600 for e in events): s['blocked']=True; s['reason']='Scheduled high-impact event guard'
     except Exception: pass

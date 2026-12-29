@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 import re
 URL='https://www.bls.gov/schedule/news_release/bls.ics'
 def parse(raw):
-    text=re.sub(r'\r?\n[ \t]','',raw.decode('utf-8-sig'))
+    text=re.sub(r'\n[ \t]','',raw.decode('utf-8-sig').replace('\r\n','\n').replace('\r','\n'))
     if 'BEGIN:VCALENDAR' not in text: raise ValueError('Not iCalendar')
     events=[]
     for block in text.split('BEGIN:VEVENT')[1:]:
@@ -17,7 +17,7 @@ def parse(raw):
         else:
             tz=re.search(r'TZID=([^;]+)',params)
             if not tz: raise ValueError('Missing timezone')
-            d=datetime.strptime(value,'%Y%m%dT%H%M%S').replace(tzinfo=ZoneInfo(tz[1]))
-        events.append(dict(name=name,time=d.isoformat(),ts=d.timestamp()))
+            d=datetime.strptime(value,'%Y%m%dT%H%M%S').replace(tzinfo=ZoneInfo({'Eastern Standard Time':'America/New_York','US/Eastern':'America/New_York'}.get(tz[1],tz[1])))
+        events.append(dict(name=name,time=d.astimezone(timezone.utc).isoformat(),ts=d.timestamp()))
     if not events: raise ValueError('No recognized releases')
     return events
