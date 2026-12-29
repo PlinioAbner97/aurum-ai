@@ -1,0 +1,1 @@
+v0.6.4.3: Replace main.py, memory.py, static/index.html; add static/capital.js. Keep all other files. PAPER_ENABLED=false. Existing admin token. Reset archives full prior ledger in same JSON row; archives grow and are not yet browsable. Single worker required. Existing balance-based lot sizing unchanged. Test on demo only.

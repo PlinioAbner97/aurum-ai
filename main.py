@@ -6,7 +6,7 @@ from collections import deque
 import math
 import threading
 from macro import worker, snapshot, gate
-from memory import record, status as memory_status, update_risk
+from memory import record, status as memory_status, update_risk, reset_capital
 log=deque(maxlen=50)
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
@@ -86,3 +86,14 @@ def save_risk(values:dict, x_admin_token:str=Header(default='')):
     except ValueError as e: raise HTTPException(422,str(e))
     except RuntimeError as e: raise HTTPException(409,str(e))
     except Exception: raise HTTPException(503,'Settings not confirmed; check memory connection')
+
+@app.post('/api/capital-reset')
+def save_capital(values:dict, x_admin_token:str=Header(default='')):
+    token=os.getenv('RISK_ADMIN_TOKEN','')
+    if not token or not secrets.compare_digest(token,x_admin_token): raise HTTPException(401,'Invalid admin token')
+    try:
+        if set(values)!={'capital'}: raise ValueError('Capital required')
+        return reset_capital(values['capital'])
+    except ValueError as e: raise HTTPException(422,str(e))
+    except RuntimeError as e: raise HTTPException(409,str(e))
+    except Exception: raise HTTPException(503,'Reset not confirmed; reload state before retrying')

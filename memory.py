@@ -59,7 +59,7 @@ def report(s):
         equity+=t['pnl']; peak=max(peak,equity); dd=max(dd,peak-equity)
         for a in t['agents']:
             x=agents.setdefault(a,dict(trades=0,pnl=0.,wins=0)); x['trades']+=1; x['pnl']+=t['pnl']; x['wins']+=int(t['pnl']>0)
-    return dict(status='Connected',risk_per_trade_pct=config(s)['PAPER_RISK_PCT'],daily_loss_limit_pct=config(s)['PAPER_DAILY_LOSS_PCT'],settings=config(s),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',learning='Collecting observational results; no automatic weight changes')
+    return dict(archived_sessions=len(s.get("capital_archives",[])),status='Connected',risk_per_trade_pct=config(s)['PAPER_RISK_PCT'],daily_loss_limit_pct=config(s)['PAPER_DAILY_LOSS_PCT'],settings=config(s),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',learning='Collecting observational results; no automatic weight changes')
 def record(sup,bid,ask,now,bar,fresh,macro):
     global STATUS,CACHE
     with LOCK:
@@ -92,5 +92,20 @@ def update_risk(values):
         step=c['PAPER_LOT_STEP']
         if not .01<=c['PAPER_MIN_LOT']<=c['PAPER_MAX_LOT']<=100 or any(abs(c[k]/step-round(c[k]/step))>1e-7 for k in ('PAPER_MIN_LOT','PAPER_MAX_LOT')): raise ValueError('Invalid lot bounds or step')
         audit=s.setdefault('risk_audit',[]); audit.append(dict(time=time.time(),before=config(CACHE),after=c)); s['risk_audit']=audit[-100:]
+        request('PATCH',{'payload':s}); CACHE=s; STATUS=report(s)
+        return STATUS
+
+def reset_capital(amount):
+    global CACHE,STATUS
+    with LOCK:
+        if CACHE is None: raise RuntimeError('Wait for connected memory')
+        if os.getenv('PAPER_ENABLED')=='true' or CACHE.get('open'): raise RuntimeError('Disable paper and close open position first')
+        if type(amount) not in (int,float) or not math.isfinite(amount) or not 1<=amount<=1000000 or round(amount,2)!=amount: raise ValueError('Capital must be USD 1–1000000, at most two decimals')
+        old=copy.deepcopy(CACHE); s=initial(); s.update(initial_balance=amount,balance=amount,day_start=amount)
+        for k in ('risk_settings','risk_audit'):
+            if k in old: s[k]=old[k]
+        archives=old.pop('capital_archives',[])
+        archives.append(dict(archived_at=time.time(),ledger=old))
+        s['capital_archives']=archives
         request('PATCH',{'payload':s}); CACHE=s; STATUS=report(s)
         return STATUS
