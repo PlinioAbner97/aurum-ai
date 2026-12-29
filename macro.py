@@ -48,12 +48,16 @@ def snapshot(now=None):
             s['calendar_status']='Manually verified'; s['blocked']=False; s['reason']='No scheduled event in guard window'
             if any(-1800<=e['ts']-now<=3600 for e in events): s['blocked']=True; s['reason']='Scheduled high-impact event guard'
     except Exception: pass
-    # Published release dates only add blocks; they never replace manual verification.
+    # The published schedule counts as calendar verification while it covers the whole guard window.
+    # It cannot know about rescheduled or unscheduled events; manual entries still apply.
     try:
         raw=json.loads(Path(__file__).with_name('release_schedule.json').read_text())
         def utc(x): return datetime.fromisoformat(x.replace('Z','+00:00')).timestamp()
         auto=[dict(name=e['name'],time=e['time'],ts=utc(e['time'])) for e in raw['events']]
-        s['schedule_status']='OK' if now<=utc(raw['valid_until']) else 'Expired'
+        start,end=utc(raw['checked']+'T00:00:00Z'),utc(raw['valid_until'])
+        s['schedule_status']='OK' if now+3600<=end else 'Expired'
+        if s['schedule_status']=='OK' and start<=now and auto and s['calendar_status']!='Manually verified':
+            s.update(calendar_status='Published schedule',blocked=False,reason='No scheduled event in guard window')
     except Exception: auto=[]; s['schedule_status']='Unavailable'
     s['events']+=[e for e in auto if now-1800<=e['ts']<=now+86400]
     if any(-1800<=e['ts']-now<=3600 for e in auto): s.update(blocked=True,reason='Published release schedule guard')
