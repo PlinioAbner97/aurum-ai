@@ -1,6 +1,7 @@
 """Single-worker paper research ledger, persisted atomically as one JSON document."""
 import os,json,time,threading,math,copy
 from learning import analyze
+from adaptive_agents import review as agent_review
 from adaptive_risk import proposal, validate
 from urllib.request import Request,urlopen
 from datetime import datetime,timezone
@@ -62,7 +63,7 @@ def report(s):
         equity+=t['pnl']; peak=max(peak,equity); dd=max(dd,peak-equity); curve.append(round(equity,4))
         for a in t['agents']:
             x=agents.setdefault(a,dict(trades=0,pnl=0.,wins=0)); x['trades']+=1; x['pnl']+=t['pnl']; x['wins']+=int(t['pnl']>0)
-    return dict(adaptive_risk=risk_review(s),execution=dict(recent_trades=trades[-100:],equity_curve=curve[-101:],day_start=s.get('day_start'),day=s.get('day')),adaptive=analyze(s),archived_sessions=len(s.get("capital_archives",[])),status='Connected',risk_per_trade_pct=config(s)['PAPER_RISK_PCT'],daily_loss_limit_pct=config(s)['PAPER_DAILY_LOSS_PCT'],settings=config(s),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',execution_mode='Virtual ledger only; published or manually verified calendar required',learning='Collecting observational results; no automatic weight changes')
+    return dict(adaptive_agents=agent_review(s),adaptive_risk=risk_review(s),execution=dict(recent_trades=trades[-100:],equity_curve=curve[-101:],day_start=s.get('day_start'),day=s.get('day')),adaptive=analyze(s),archived_sessions=len(s.get("capital_archives",[])),status='Connected',risk_per_trade_pct=config(s)['PAPER_RISK_PCT'],daily_loss_limit_pct=config(s)['PAPER_DAILY_LOSS_PCT'],settings=config(s),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',execution_mode='Virtual ledger only; published or manually verified calendar required',learning='Collecting observational results; no automatic weight changes')
 def record(sup,bid,ask,now,bar,fresh,macro,tick_time=None):
     global STATUS,CACHE
     with LOCK:

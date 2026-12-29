@@ -1,0 +1,1 @@
+v0.8.4: replace memory.py and static/index.html; add adaptive_agents.py, static/adaptive-agents.js and test_adaptive_agents.py. Keep prior files. PAPER_ENABLED=false. Review only, no weight changes. Two chronological windows of 50 attributed trades; not independent validation. Bridge update v0.8 still pending.
