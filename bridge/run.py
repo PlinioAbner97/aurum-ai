@@ -1,5 +1,4 @@
-import os,time,requests,threading,MetaTrader5 as mt5
-from calendar_sync import sync_loop
+import os,time,requests,MetaTrader5 as mt5
 url=os.environ['AURUM_URL'].rstrip('/')
 token=os.environ['BRIDGE_TOKEN']
 symbol=os.getenv('MT5_SYMBOL','XAUUSD')
@@ -8,7 +7,6 @@ offset=int(os.getenv('MT5_SERVER_UTC_OFFSET_HOURS','2'))*3600
 if not mt5.initialize(): raise SystemExit(str(mt5.last_error()))
 try:
     if not mt5.symbol_select(symbol,True): raise SystemExit('Symbol unavailable: '+symbol)
-    threading.Thread(target=sync_loop,args=(url,token),daemon=True).start()
     while True:
         try:
             tick=mt5.symbol_info_tick(symbol)

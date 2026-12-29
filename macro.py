@@ -5,10 +5,8 @@ from urllib.request import urlopen, Request
 from urllib.parse import urlencode
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from calendar_auto import parse, URL
 LOCK=threading.Lock()
 STATE={}
-BRIDGE={}
 SERIES={'Dollar index (broad, not DXY)':'DTWEXBGS','US 10-year real yield':'DFII10','Fed policy upper bound':'DFEDTARU','CPI':'CPIAUCSL','Payrolls':'PAYEMS','PCE price index':'PCEPI'}
 def fetch(url):
     with urlopen(Request(url,headers={'User-Agent':'Mozilla/5.0 (compatible; AurumResearch/0.6.3.1)'}),timeout=8) as r:
@@ -28,21 +26,13 @@ def refresh():
         news=[dict(title=i.findtext('title',''),date=i.findtext('pubDate','')) for i in root.findall('.//item')[:8]]
         news_status='OK' if news else 'Unavailable'
     except Exception: news=[]; news_status='Unavailable'
-    try: bls=parse(fetch(URL)); bls_status='OK'; bls_error=None
-    except Exception as exc: bls=[]; bls_status='Unavailable'; bls_error=f'{type(exc).__name__}: {exc}'[:300]
-    with LOCK: STATE.update(bls=bls,bls_status=bls_status,bls_error=bls_error,updated=time.time(),series=out,news=news,news_status=news_status)
-def ingest_bridge_calendar(raw):
-    # Parse on server, never trust a client-supplied verification flag.
-    events=parse(raw)
-    with LOCK: BRIDGE.update(events=events,received=time.time())
-    return len(events)
-
+    with LOCK: STATE.update(updated=time.time(),series=out,news=news,news_status=news_status)
 def worker():
     while True:
         refresh(); time.sleep(900)
 def snapshot(now=None):
     now=time.time() if now is None else now
-    with LOCK: s=dict(STATE); bridge=dict(BRIDGE)
+    with LOCK: s=dict(STATE)
     s['fresh']=0<=now-s.get('updated',0)<=1800
     s['calendar_status']='Unverified'; s['events']=[]; s['blocked']=True; s['reason']='Economic calendar not verified'
     try:
@@ -58,15 +48,15 @@ def snapshot(now=None):
             s['calendar_status']='Manually verified'; s['blocked']=False; s['reason']='No scheduled event in guard window'
             if any(-1800<=e['ts']-now<=3600 for e in events): s['blocked']=True; s['reason']='Scheduled high-impact event guard'
     except Exception: pass
-    auto=s.get('bls',[]) if s['fresh'] and s.get('bls_status')=='OK' else []
-    s['bls_source']='Render' if auto else None
-    s['bls_bridge_age_seconds']=round(now-bridge['received'],1) if bridge else None
-    if not auto and bridge and 0<=now-bridge['received']<=1800:
-        auto=bridge['events']
-        s.update(bls=auto,bls_status='OK',bls_source='Windows bridge')
-    # BLS alone does not verify BEA/FOMC coverage; keep existing fail-closed gate.
-    s['events']+= [e for e in auto if now-1800<=e['ts']<=now+86400]
-    if any(-1800<=e['ts']-now<=3600 for e in auto): s.update(blocked=True,reason='BLS scheduled event guard')
+    # Published release dates only add blocks; they never replace manual verification.
+    try:
+        raw=json.loads(Path(__file__).with_name('release_schedule.json').read_text())
+        def utc(x): return datetime.fromisoformat(x.replace('Z','+00:00')).timestamp()
+        auto=[dict(name=e['name'],time=e['time'],ts=utc(e['time'])) for e in raw['events']]
+        s['schedule_status']='OK' if now<=utc(raw['valid_until']) else 'Expired'
+    except Exception: auto=[]; s['schedule_status']='Unavailable'
+    s['events']+=[e for e in auto if now-1800<=e['ts']<=now+86400]
+    if any(-1800<=e['ts']-now<=3600 for e in auto): s.update(blocked=True,reason='Published release schedule guard')
     return s
 def gate(sup, macro):
     sup['technical_decision']=sup['decision']
