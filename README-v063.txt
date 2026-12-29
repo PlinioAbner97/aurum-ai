@@ -1,0 +1,3 @@
+Replace memory.py and macro.py; add calendar_auto.py. Keep PAPER_ENABLED=false.
+BLS automatic ICS ingestion is supplemental; BEA/Fed coverage still requires verified manual calendar. No automatic unblocking. Live sources not tested.
+Optional Render variables: PAPER_RISK_PCT=5, PAPER_DAILY_LOSS_PCT=10, PAPER_LEVERAGE=100, PAPER_COMMISSION_RT=7, PAPER_SLIPPAGE=0.05 (USD price per side), PAPER_RR=2, PAPER_MAX_LOT=100. Existing contract/step/min variables preserved. Margin approximation includes reserve for modeled loss; no swaps or liquidation model. No real orders. Dashboard settings API not implemented.

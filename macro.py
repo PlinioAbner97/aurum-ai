@@ -5,6 +5,7 @@ from urllib.request import urlopen, Request
 from urllib.parse import urlencode
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from calendar_auto import parse, URL
 LOCK=threading.Lock()
 STATE={}
 SERIES={'Dollar index (broad, not DXY)':'DTWEXBGS','US 10-year real yield':'DFII10','Fed policy upper bound':'DFEDTARU','CPI':'CPIAUCSL','Payrolls':'PAYEMS','PCE price index':'PCEPI'}
@@ -26,7 +27,9 @@ def refresh():
         news=[dict(title=i.findtext('title',''),date=i.findtext('pubDate','')) for i in root.findall('.//item')[:8]]
         news_status='OK' if news else 'Unavailable'
     except Exception: news=[]; news_status='Unavailable'
-    with LOCK: STATE.update(updated=time.time(),series=out,news=news,news_status=news_status)
+    try: bls=parse(fetch(URL)); bls_status='OK'
+    except Exception: bls=[]; bls_status='Unavailable'
+    with LOCK: STATE.update(bls=bls,bls_status=bls_status,updated=time.time(),series=out,news=news,news_status=news_status)
 def worker():
     while True:
         refresh(); time.sleep(900)
@@ -48,6 +51,9 @@ def snapshot(now=None):
             s['calendar_status']='Manually verified'; s['blocked']=False; s['reason']='No scheduled event in guard window'
             if any(-1800<=e['ts']-now<=3600 for e in events): s['blocked']=True; s['reason']='Scheduled high-impact event guard'
     except Exception: pass
+    auto=s.get('bls',[]) if s['fresh'] else []
+    s['events']+= [e for e in auto if now-1800<=e['ts']<=now+86400]
+    if any(-1800<=e['ts']-now<=3600 for e in auto): s.update(blocked=True,reason='BLS scheduled event guard')
     return s
 def gate(sup, macro):
     sup['technical_decision']=sup['decision']

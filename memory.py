@@ -13,6 +13,12 @@ def request(method,body=None):
     if not key.startswith('sb_secret_'): headers['Authorization']='Bearer '+key
     with urlopen(Request(url,data=None if body is None else json.dumps(body,allow_nan=False).encode(),headers=headers,method=method),timeout=8) as r: return json.load(r) if method=='GET' else None
 def initial(): return dict(initial_balance=500.,balance=500.,trades=[],open=None,decisions=[],day='',day_start=500.,last_signal='',last_bar=0)
+def config():
+    defaults={'PAPER_RISK_PCT':5,'PAPER_DAILY_LOSS_PCT':10,'PAPER_CONTRACT_SIZE':100,'PAPER_LOT_STEP':.01,'PAPER_MIN_LOT':.02,'PAPER_MAX_LOT':100,'PAPER_LEVERAGE':100,'PAPER_COMMISSION_RT':7,'PAPER_SLIPPAGE':.05,'PAPER_RR':2}
+    c={k:float(os.getenv(k,str(v))) for k,v in defaults.items()}
+    if not all(math.isfinite(v) and v>=0 for v in c.values()) or not all(c[k]>0 for k in defaults if k not in ('PAPER_COMMISSION_RT','PAPER_SLIPPAGE')) or not 0<c['PAPER_RISK_PCT']<=c['PAPER_DAILY_LOSS_PCT']<=100 or c['PAPER_MIN_LOT']>c['PAPER_MAX_LOT']: raise ValueError('Invalid paper settings')
+    return c
+
 def advance(s,sup,bid,ask,now,bar,fresh,macro):
     day=datetime.fromtimestamp(now,timezone.utc).date().isoformat()
     if s['day']!=day: s.update(day=day,day_start=s['balance'])
@@ -22,7 +28,8 @@ def advance(s,sup,bid,ask,now,bar,fresh,macro):
         price=bid if t['side']=='BUY' else ask
         sign=1 if t['side']=='BUY' else -1
         if sign*(price-t['sl'])<=0 or sign*(price-t['tp'])>=0:
-            pnl=round(sign*(price-t['entry'])*t['units'],4)
+            price-=sign*t.get('slippage',0)
+            pnl=round(sign*(price-t['entry'])*t['units']-t.get('commission',0),4)
             t.update(exit=price,closed=now,pnl=pnl,r=pnl/t['risk'])
             s['balance']=round(s['balance']+pnl,4); s['trades'].append(t); s['open']=None
     side=sup['decision']; setup=sup.get('setup'); sig=side+'|'+sup['reason']
@@ -34,13 +41,16 @@ def advance(s,sup,bid,ask,now,bar,fresh,macro):
     if new and not t and not s['open'] and side in ('BUY','SELL') and setup and not macro.get('blocked',True):
         # Explicit broker assumptions; disabled until user verifies specifications.
         if os.getenv('PAPER_ENABLED')!='true': return s
-        contract=float(os.environ['PAPER_CONTRACT_SIZE']); step=float(os.environ['PAPER_LOT_STEP']); minimum=float(os.environ['PAPER_MIN_LOT'])
-        if not all(math.isfinite(x) and x>0 for x in (contract,step,minimum)): return s
-        entry=ask if side=='BUY' else bid; dist=abs(entry-setup['sl']); budget=min(s['balance']*.05,s['balance']-s['day_start']*.90)
-        if dist<=0 or budget<=0 or (side=='BUY' and not setup['sl']<entry<setup['tp']) or (side=='SELL' and not setup['tp']<entry<setup['sl']): return s
-        lots=round(min(100.,math.floor(budget/(dist*contract*step)+1e-10)*step),8)
-        if lots+1e-12>=minimum:
-            s['open']=dict(side=side,entry=entry,sl=setup['sl'],tp=setup['tp'],units=lots*contract,lots=lots,risk=dist*lots*contract,opened=now,agents=[a['timeframe']+' '+a['name'] for a in sup['agents'] if a['eligible'] and a['vote']==side])
+        c=config(); contract=c['PAPER_CONTRACT_SIZE']; step=c['PAPER_LOT_STEP']; minimum=c['PAPER_MIN_LOT']; sign=1 if side=='BUY' else -1
+        slip=c['PAPER_SLIPPAGE']; commission=c['PAPER_COMMISSION_RT']; entry=(ask if side=='BUY' else bid)+sign*slip
+        sl=setup['sl']; dist=sign*(entry-sl); budget=min(s['balance']*c['PAPER_RISK_PCT']/100,s['balance']-s['day_start']*(1-c['PAPER_DAILY_LOSS_PCT']/100))
+        if dist<=0 or budget<=0: return s
+        per_lot=(dist+slip)*contract+commission
+        margin_per_lot=entry*contract/c['PAPER_LEVERAGE']
+        lots=round(math.floor(min(c['PAPER_MAX_LOT'],budget/per_lot,s['balance']/(margin_per_lot+per_lot))/step+1e-10)*step,8)
+        if lots>=minimum and lots>0:
+            tp=entry+sign*(c['PAPER_RR']*per_lot/contract+slip+commission/contract)
+            s['open']=dict(side=side,entry=entry,sl=sl,tp=tp,units=lots*contract,lots=lots,risk=per_lot*lots,margin=margin_per_lot*lots,commission=commission*lots,slippage=slip,opened=now,agents=[a['timeframe']+' '+a['name'] for a in sup['agents'] if a['eligible'] and a['vote']==side])
     return s
 def report(s):
     trades=s['trades']; peak=s.get('initial_balance',50.); equity=peak; dd=0.; agents={}
@@ -48,7 +58,7 @@ def report(s):
         equity+=t['pnl']; peak=max(peak,equity); dd=max(dd,peak-equity)
         for a in t['agents']:
             x=agents.setdefault(a,dict(trades=0,pnl=0.,wins=0)); x['trades']+=1; x['pnl']+=t['pnl']; x['wins']+=int(t['pnl']>0)
-    return dict(status='Connected',risk_per_trade_pct=5,daily_loss_limit_pct=10,initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',learning='Collecting observational results; no automatic weight changes')
+    return dict(status='Connected',risk_per_trade_pct=config()['PAPER_RISK_PCT'],daily_loss_limit_pct=config()['PAPER_DAILY_LOSS_PCT'],settings=config(),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',learning='Collecting observational results; no automatic weight changes')
 def record(sup,bid,ask,now,bar,fresh,macro):
     global STATUS,CACHE
     with LOCK:
