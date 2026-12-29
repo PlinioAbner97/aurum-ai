@@ -1,6 +1,7 @@
 """Single-worker paper research ledger, persisted atomically as one JSON document."""
 import os,json,time,threading,math,copy
 from learning import analyze
+from adaptive_risk import proposal, validate
 from urllib.request import Request,urlopen
 from datetime import datetime,timezone
 LOCK=threading.Lock()
@@ -61,7 +62,7 @@ def report(s):
         equity+=t['pnl']; peak=max(peak,equity); dd=max(dd,peak-equity); curve.append(round(equity,4))
         for a in t['agents']:
             x=agents.setdefault(a,dict(trades=0,pnl=0.,wins=0)); x['trades']+=1; x['pnl']+=t['pnl']; x['wins']+=int(t['pnl']>0)
-    return dict(execution=dict(recent_trades=trades[-100:],equity_curve=curve[-101:],day_start=s.get('day_start'),day=s.get('day')),adaptive=analyze(s),archived_sessions=len(s.get("capital_archives",[])),status='Connected',risk_per_trade_pct=config(s)['PAPER_RISK_PCT'],daily_loss_limit_pct=config(s)['PAPER_DAILY_LOSS_PCT'],settings=config(s),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',execution_mode='Virtual ledger only; published or manually verified calendar required',learning='Collecting observational results; no automatic weight changes')
+    return dict(adaptive_risk=risk_review(s),execution=dict(recent_trades=trades[-100:],equity_curve=curve[-101:],day_start=s.get('day_start'),day=s.get('day')),adaptive=analyze(s),archived_sessions=len(s.get("capital_archives",[])),status='Connected',risk_per_trade_pct=config(s)['PAPER_RISK_PCT'],daily_loss_limit_pct=config(s)['PAPER_DAILY_LOSS_PCT'],settings=config(s),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',execution_mode='Virtual ledger only; published or manually verified calendar required',learning='Collecting observational results; no automatic weight changes')
 def record(sup,bid,ask,now,bar,fresh,macro,tick_time=None):
     global STATUS,CACHE
     with LOCK:
@@ -97,6 +98,7 @@ def update_risk(values):
         if not 0<c['PAPER_RISK_PCT']<=10 or not 0<c['PAPER_DAILY_LOSS_PCT']<=20 or not 1<=c['PAPER_RR']<=5: raise ValueError('Outside demo bounds')
         step=c['PAPER_LOT_STEP']
         if not .01<=c['PAPER_MIN_LOT']<=c['PAPER_MAX_LOT']<=100 or any(abs(c[k]/step-round(c[k]/step))>1e-7 for k in ('PAPER_MIN_LOT','PAPER_MAX_LOT')): raise ValueError('Invalid lot bounds or step')
+        if 'adaptive_policy' in s: validate(s['adaptive_policy'],c['PAPER_RISK_PCT'],c['PAPER_DAILY_LOSS_PCT'])
         audit=s.setdefault('risk_audit',[]); audit.append(dict(time=time.time(),before=config(CACHE),after=c)); s['risk_audit']=audit[-100:]
         request('PATCH',{'payload':s}); CACHE=s; STATUS=report(s)
         return STATUS
@@ -108,10 +110,25 @@ def reset_capital(amount):
         if os.getenv('PAPER_ENABLED')=='true' or CACHE.get('open'): raise RuntimeError('Disable paper and close open position first')
         if type(amount) not in (int,float) or not math.isfinite(amount) or not 1<=amount<=1000000 or round(amount,2)!=amount: raise ValueError('Capital must be USD 1–1000000, at most two decimals')
         old=copy.deepcopy(CACHE); s=initial(); s.update(initial_balance=amount,balance=amount,day_start=amount)
-        for k in ('risk_settings','risk_audit'):
+        for k in ('risk_settings','risk_audit','adaptive_policy','adaptive_audit'):
             if k in old: s[k]=old[k]
         archives=old.pop('capital_archives',[])
         archives.append(dict(archived_at=time.time(),ledger=old))
         s['capital_archives']=archives
         request('PATCH',{'payload':s}); CACHE=s; STATUS=report(s)
         return STATUS
+
+
+def risk_review(s):
+    c=config(s); base=c['PAPER_RISK_PCT']; p=s.get('adaptive_policy',dict(mode='manual',min_risk=min(.5,base),max_risk=base))
+    return proposal(s,base,p)
+
+def update_adaptive(values):
+    global CACHE,STATUS
+    with LOCK:
+        if CACHE is None: raise RuntimeError('Wait for connected memory')
+        if os.getenv('PAPER_ENABLED')=='true' or CACHE.get('open'): raise RuntimeError('Disable paper and close open position first')
+        s=copy.deepcopy(CACHE); c=config(s); p=validate(values,c['PAPER_RISK_PCT'],c['PAPER_DAILY_LOSS_PCT'])
+        audit=s.setdefault('adaptive_audit',[]); audit.append(dict(time=time.time(),before=s.get('adaptive_policy'),after=p)); s['adaptive_audit']=audit[-100:]; s['adaptive_policy']=p
+        result=report(s); request('PATCH',{'payload':s}); CACHE=s; STATUS=result
+        return result
