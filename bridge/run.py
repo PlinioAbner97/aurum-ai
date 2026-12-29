@@ -19,7 +19,7 @@ try:
                 frames[name]=[{k:int(b[k])-offset if k=='time' else float(b[k]) for k in ('time','open','high','low','close')} for b in bars]
             age=time.time()-(tick.time-offset)
             if not -5<=age<=90: raise RuntimeError('Quote expired while collecting bars')
-            r=requests.post(url+'/api/feed',headers={'X-Bridge-Token':token},json={'symbol':symbol,'bid':tick.bid,'ask':tick.ask,'frames':frames},timeout=20);r.raise_for_status();print(f'Feed sent | corrected tick age={age:.1f}s',flush=True)
+            r=requests.post(url+'/api/feed',headers={'X-Bridge-Token':token},json={'symbol':symbol,'tick_time':tick.time-offset,'bid':tick.bid,'ask':tick.ask,'frames':frames},timeout=20);r.raise_for_status();print(f'Feed sent | corrected tick age={age:.1f}s',flush=True)
         except Exception as e: print('Feed error:',e,flush=True)
         time.sleep(15)
 finally: mt5.shutdown()

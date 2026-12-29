@@ -28,6 +28,7 @@ class Candle(BaseModel):
     close:float
 class Feed(BaseModel):
     symbol:str
+    tick_time:float | None = None
     bid:float=Field(gt=0)
     ask:float=Field(gt=0)
     frames:dict[str,list[Candle]]
@@ -64,7 +65,7 @@ def feed(data:Feed, x_bridge_token:str=Header(default='')):
         for name,v,detail in [('Trend',trend,'SMA 20/50'),('Breakout',breakout,'20-bar range'),('Mean reversion',revert,f'Z-score {z:.2f}'),('Liquidity',sweep,'Range sweep heuristic')]: agents.append({'name':name+' '+tf,'vote':v,'detail':detail})
         frames[tf]=dict(votes={**candidates[tf],'Trend':trend,'Breakout':breakout,'Mean reversion':revert,'Liquidity':sweep},atr=atr,regime=next(d for n,v,d in extra if n=='Regime'))
         if tf in ('M15','H1','H4'): votes.append(trend)
-    fresh=len(valid)==4 and all(data.frames.get(tf) and 0<=time.time()-data.frames[tf][-1].time<=seconds for tf,seconds in [('M5',900),('M15',2700),('H1',10800),('H4',43200)])
+    fresh=data.tick_time is not None and math.isfinite(data.tick_time) and -5<=time.time()-data.tick_time<=90 and len(valid)==4 and all(data.frames.get(tf) and 0<=time.time()-data.frames[tf][-1].time<=seconds for tf,seconds in [('M5',900),('M15',2700),('H1',10800),('H4',43200)])
     bias=votes[0] if len(votes)==3 and len(set(votes))==1 else 'NEUTRAL'
     sup=decide(frames,data.bid,data.ask,fresh,time.time())
     macro=snapshot()
@@ -75,7 +76,7 @@ def feed(data:Feed, x_bridge_token:str=Header(default='')):
         log.append(dict(time=int(time.time()),signature=signature,decision=sup['decision'],reason=sup['reason']))
     sup['log']=list(log)
     state.update(supervisor=sup,setup=setup,status='Feed received' if fresh else 'Market data stale',received=time.time(),symbol=data.symbol,bid=data.bid,ask=data.ask,spread=round(data.ask-data.bid,4),agents=agents,bias=bias if fresh else 'NEUTRAL',signal='NO TRADE')
-    record(sup,data.bid,data.ask,time.time(),data.frames['M5'][-1].time if data.frames.get('M5') else 0,fresh,macro)
+    record(sup,data.bid,data.ask,time.time(),data.frames['M5'][-1].time if data.frames.get('M5') else 0,fresh,macro, data.tick_time)
     return {'ok':True}
 
 @app.post('/api/risk-settings')

@@ -38,9 +38,9 @@ def advance(s,sup,bid,ask,now,bar,fresh,macro):
     if bar!=s['last_bar'] or sig!=s['last_signal']:
         s['decisions'].append(dict(time=now,decision=side,reason=sup['reason'],agents=sup['agents'],bid=bid,ask=ask,macro=macro.get('calendar_status')))
         s['decisions']=s['decisions'][-500:]
-    new=bar!=s['last_bar'] or sig!=s['last_signal']
+    new=bar!=s['last_bar']
     s.update(last_bar=bar,last_signal=sig)
-    if new and not t and not s['open'] and side in ('BUY','SELL') and setup and not macro.get('blocked',True):
+    if new and not t and not s['open'] and side in ('BUY','SELL') and setup and not macro.get('blocked',True) and macro.get('calendar_status')=='Manually verified' and macro.get('fresh',False):
         # Explicit broker assumptions; disabled until user verifies specifications.
         if os.getenv('PAPER_ENABLED')!='true': return s
         c=config(s); contract=c['PAPER_CONTRACT_SIZE']; step=c['PAPER_LOT_STEP']; minimum=c['PAPER_MIN_LOT']; sign=1 if side=='BUY' else -1
@@ -60,8 +60,8 @@ def report(s):
         equity+=t['pnl']; peak=max(peak,equity); dd=max(dd,peak-equity)
         for a in t['agents']:
             x=agents.setdefault(a,dict(trades=0,pnl=0.,wins=0)); x['trades']+=1; x['pnl']+=t['pnl']; x['wins']+=int(t['pnl']>0)
-    return dict(adaptive=analyze(s),archived_sessions=len(s.get("capital_archives",[])),status='Connected',risk_per_trade_pct=config(s)['PAPER_RISK_PCT'],daily_loss_limit_pct=config(s)['PAPER_DAILY_LOSS_PCT'],settings=config(s),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',learning='Collecting observational results; no automatic weight changes')
-def record(sup,bid,ask,now,bar,fresh,macro):
+    return dict(adaptive=analyze(s),archived_sessions=len(s.get("capital_archives",[])),status='Connected',risk_per_trade_pct=config(s)['PAPER_RISK_PCT'],daily_loss_limit_pct=config(s)['PAPER_DAILY_LOSS_PCT'],settings=config(s),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',execution_mode='Virtual ledger only; manual calendar verification required',learning='Collecting observational results; no automatic weight changes')
+def record(sup,bid,ask,now,bar,fresh,macro,tick_time=None):
     global STATUS,CACHE
     with LOCK:
         try:
@@ -72,9 +72,13 @@ def record(sup,bid,ask,now,bar,fresh,macro):
             s=copy.deepcopy(CACHE)
             if 'initial_balance' not in s and not s['trades'] and s['open'] is None and s['balance']==50.:
                 s.update(initial_balance=500.,balance=500.,day_start=500.)
-            advance(s,sup,bid,ask,now,bar,fresh,macro)
+            if fresh and tick_time is not None and tick_time> s.get("last_tick",0):
+                s["last_tick"]=tick_time
+                advance(s,sup,bid,ask,now,bar,fresh,macro)
             # The cache changes only after a successful write, so failed writes are retried.
-            if s!=CACHE: request('PATCH',{'payload':s}); CACHE=s
+            # A newer tick alone is not worth re-sending the whole ledger; it stays in memory.
+            if {**s,'last_tick':0}!={**CACHE,'last_tick':0}: request('PATCH',{'payload':s})
+            CACHE=s
             STATUS=report(CACHE)
         except Exception as e: STATUS={'status':'Memory unavailable: '+type(e).__name__}
 def status(): return dict(STATUS)
