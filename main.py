@@ -6,7 +6,7 @@ from collections import deque
 import math
 import threading
 from macro import worker, snapshot, gate
-from memory import record, status as memory_status, update_risk, reset_capital, update_adaptive
+from memory import record, status as memory_status, update_risk, reset_capital, update_adaptive, pause_execution
 log=deque(maxlen=50)
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
@@ -40,6 +40,7 @@ def read():
     if time.time()-s.get('received',0)>90: s.update(status='Feed offline or stale',signal='NO TRADE',setup=None,bias='NEUTRAL',agents=[],supervisor={'decision':'WAIT','reason':'Feed offline or stale','agents':[],'log':[]})
     s['macro']=snapshot()
     s['memory']=memory_status()
+    s['safety']={'paper_enabled':os.getenv('PAPER_ENABLED')=='true','paused':s['memory'].get('safety_paused',True),'feed_fresh':s.get('status')=='Feed received' and -5<=time.time()-s.get('tick_time',0)<=90,'memory_connected':s['memory'].get('status')=='Connected','calendar_verified':s['macro'].get('calendar_status') in ('Manually verified','Published schedule') and s['macro'].get('fresh',False),'macro_blocked':s['macro'].get('blocked',True)}
     if s.get('supervisor') and s['macro']['blocked'] and s['supervisor'].get('decision') in ('BUY','SELL'):
         s['supervisor']=gate(dict(s['supervisor']),s['macro']); s['setup']=None
     return s
@@ -75,7 +76,7 @@ def feed(data:Feed, x_bridge_token:str=Header(default='')):
     if not log or tuple(log[-1]['signature'])!=signature:
         log.append(dict(time=int(time.time()),signature=signature,decision=sup['decision'],reason=sup['reason']))
     sup['log']=list(log)
-    state.update(supervisor=sup,setup=setup,status='Feed received' if fresh else 'Market data stale',received=time.time(),symbol=data.symbol,bid=data.bid,ask=data.ask,spread=round(data.ask-data.bid,4),agents=agents,bias=bias if fresh else 'NEUTRAL',signal='NO TRADE')
+    state.update(supervisor=sup,setup=setup,status='Feed received' if fresh else 'Market data stale',received=time.time(),tick_time=data.tick_time or 0,symbol=data.symbol,bid=data.bid,ask=data.ask,spread=round(data.ask-data.bid,4),agents=agents,bias=bias if fresh else 'NEUTRAL',signal='NO TRADE')
     record(sup,data.bid,data.ask,time.time(),data.frames['M5'][-1].time if data.frames.get('M5') else 0,fresh,macro, data.tick_time)
     return {'ok':True}
 
@@ -107,3 +108,11 @@ def save_adaptive(values:dict, x_admin_token:str=Header(default='')):
     except ValueError as e: raise HTTPException(422,str(e))
     except RuntimeError as e: raise HTTPException(409,str(e))
     except Exception: raise HTTPException(503,'Save not confirmed; reload state')
+
+@app.post('/api/safety/pause')
+def safety_pause(x_admin_token:str=Header(default='')):
+    token=os.getenv('RISK_ADMIN_TOKEN','')
+    if not token or not secrets.compare_digest(token,x_admin_token): raise HTTPException(401,'Invalid admin token')
+    try: return pause_execution()
+    except RuntimeError as e: raise HTTPException(409,str(e))
+    except Exception: raise HTTPException(503,'Pause not confirmed; disable PAPER_ENABLED in Render')

@@ -44,7 +44,7 @@ def advance(s,sup,bid,ask,now,bar,fresh,macro):
     s.update(last_bar=bar,last_signal=sig)
     if new and not t and not s['open'] and side in ('BUY','SELL') and setup and not macro.get('blocked',True) and macro.get('calendar_status') in ('Manually verified','Published schedule') and macro.get('fresh',False):
         # Explicit broker assumptions; disabled until user verifies specifications.
-        if os.getenv('PAPER_ENABLED')!='true': return s
+        if os.getenv('PAPER_ENABLED')!='true' or s.get('safety_paused',True) is not False: return s
         c=config(s); contract=c['PAPER_CONTRACT_SIZE']; step=c['PAPER_LOT_STEP']; minimum=c['PAPER_MIN_LOT']; sign=1 if side=='BUY' else -1
         slip=c['PAPER_SLIPPAGE']; commission=c['PAPER_COMMISSION_RT']; entry=(ask if side=='BUY' else bid)+sign*slip
         sl=setup['sl']; dist=sign*(entry-sl); budget=min(s['balance']*c['PAPER_RISK_PCT']/100,s['balance']-s['day_start']*(1-c['PAPER_DAILY_LOSS_PCT']/100))
@@ -63,7 +63,7 @@ def report(s):
         equity+=t['pnl']; peak=max(peak,equity); dd=max(dd,peak-equity); curve.append(round(equity,4))
         for a in t['agents']:
             x=agents.setdefault(a,dict(trades=0,pnl=0.,wins=0)); x['trades']+=1; x['pnl']+=t['pnl']; x['wins']+=int(t['pnl']>0)
-    return dict(adaptive_agents=agent_review(s),adaptive_risk=risk_review(s),execution=dict(recent_trades=trades[-100:],equity_curve=curve[-101:],day_start=s.get('day_start'),day=s.get('day')),adaptive=analyze(s),archived_sessions=len(s.get("capital_archives",[])),status='Connected',risk_per_trade_pct=config(s)['PAPER_RISK_PCT'],daily_loss_limit_pct=config(s)['PAPER_DAILY_LOSS_PCT'],settings=config(s),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',execution_mode='Virtual ledger only; published or manually verified calendar required',learning='Collecting observational results; no automatic weight changes')
+    return dict(safety_paused=s.get('safety_paused',True),adaptive_agents=agent_review(s),adaptive_risk=risk_review(s),execution=dict(recent_trades=trades[-100:],equity_curve=curve[-101:],day_start=s.get('day_start'),day=s.get('day')),adaptive=analyze(s),archived_sessions=len(s.get("capital_archives",[])),status='Connected',risk_per_trade_pct=config(s)['PAPER_RISK_PCT'],daily_loss_limit_pct=config(s)['PAPER_DAILY_LOSS_PCT'],settings=config(s),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',execution_mode='Virtual ledger only; published or manually verified calendar required',learning='Collecting observational results; no automatic weight changes')
 def record(sup,bid,ask,now,bar,fresh,macro,tick_time=None):
     global STATUS,CACHE
     with LOCK:
@@ -111,7 +111,7 @@ def reset_capital(amount):
         if os.getenv('PAPER_ENABLED')=='true' or CACHE.get('open'): raise RuntimeError('Disable paper and close open position first')
         if type(amount) not in (int,float) or not math.isfinite(amount) or not 1<=amount<=1000000 or round(amount,2)!=amount: raise ValueError('Capital must be USD 1–1000000, at most two decimals')
         old=copy.deepcopy(CACHE); s=initial(); s.update(initial_balance=amount,balance=amount,day_start=amount)
-        for k in ('risk_settings','risk_audit','adaptive_policy','adaptive_audit'):
+        for k in ('risk_settings','risk_audit','adaptive_policy','adaptive_audit','safety_paused','safety_audit'):
             if k in old: s[k]=old[k]
         archives=old.pop('capital_archives',[])
         archives.append(dict(archived_at=time.time(),ledger=old))
@@ -133,3 +133,19 @@ def update_adaptive(values):
         audit=s.setdefault('adaptive_audit',[]); audit.append(dict(time=time.time(),before=s.get('adaptive_policy'),after=p)); s['adaptive_audit']=audit[-100:]; s['adaptive_policy']=p
         result=report(s); request('PATCH',{'payload':s}); CACHE=s; STATUS=result
         return result
+
+
+def pause_execution():
+    global CACHE,STATUS
+    with LOCK:
+        if CACHE is None: raise RuntimeError('Memory not initialized; disable PAPER_ENABLED in Render')
+        s=copy.deepcopy(CACHE)
+        s['safety_paused']=True
+        s['safety_audit']=(s.get('safety_audit',[])+[dict(time=time.time(),action='pause')])[-100:]
+        result=report(s)
+        try: request('PATCH',{'payload':s})
+        except Exception:
+            CACHE=s; STATUS=result
+            raise RuntimeError('Paused in this process only; disable PAPER_ENABLED in Render')
+        CACHE=s; STATUS=result
+        return {'paused':True}

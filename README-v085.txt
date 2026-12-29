@@ -1,0 +1,1 @@
+v0.8.5: replace main.py, memory.py, static/index.html, test_paper_v08.py; add static/safety.js and test_safety_v085.py. Default pause blocks new entries even if PAPER_ENABLED=true. No resume endpoint yet. Existing positions retain SL/TP handling. Keep PAPER_ENABLED=false. Single worker only; no live orders. Bridge update still pending. Browser and deployment not tested.
