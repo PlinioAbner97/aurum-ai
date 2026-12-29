@@ -13,9 +13,10 @@ def request(method,body=None):
     if not key.startswith('sb_secret_'): headers['Authorization']='Bearer '+key
     with urlopen(Request(url,data=None if body is None else json.dumps(body,allow_nan=False).encode(),headers=headers,method=method),timeout=8) as r: return json.load(r) if method=='GET' else None
 def initial(): return dict(initial_balance=500.,balance=500.,trades=[],open=None,decisions=[],day='',day_start=500.,last_signal='',last_bar=0)
-def config():
+def config(s=None):
     defaults={'PAPER_RISK_PCT':5,'PAPER_DAILY_LOSS_PCT':10,'PAPER_CONTRACT_SIZE':100,'PAPER_LOT_STEP':.01,'PAPER_MIN_LOT':.02,'PAPER_MAX_LOT':100,'PAPER_LEVERAGE':100,'PAPER_COMMISSION_RT':7,'PAPER_SLIPPAGE':.05,'PAPER_RR':2}
     c={k:float(os.getenv(k,str(v))) for k,v in defaults.items()}
+    if s is not None: c.update(s.get('risk_settings',{}))
     if not all(math.isfinite(v) and v>=0 for v in c.values()) or not all(c[k]>0 for k in defaults if k not in ('PAPER_COMMISSION_RT','PAPER_SLIPPAGE')) or not 0<c['PAPER_RISK_PCT']<=c['PAPER_DAILY_LOSS_PCT']<=100 or c['PAPER_MIN_LOT']>c['PAPER_MAX_LOT']: raise ValueError('Invalid paper settings')
     return c
 
@@ -41,7 +42,7 @@ def advance(s,sup,bid,ask,now,bar,fresh,macro):
     if new and not t and not s['open'] and side in ('BUY','SELL') and setup and not macro.get('blocked',True):
         # Explicit broker assumptions; disabled until user verifies specifications.
         if os.getenv('PAPER_ENABLED')!='true': return s
-        c=config(); contract=c['PAPER_CONTRACT_SIZE']; step=c['PAPER_LOT_STEP']; minimum=c['PAPER_MIN_LOT']; sign=1 if side=='BUY' else -1
+        c=config(s); contract=c['PAPER_CONTRACT_SIZE']; step=c['PAPER_LOT_STEP']; minimum=c['PAPER_MIN_LOT']; sign=1 if side=='BUY' else -1
         slip=c['PAPER_SLIPPAGE']; commission=c['PAPER_COMMISSION_RT']; entry=(ask if side=='BUY' else bid)+sign*slip
         sl=setup['sl']; dist=sign*(entry-sl); budget=min(s['balance']*c['PAPER_RISK_PCT']/100,s['balance']-s['day_start']*(1-c['PAPER_DAILY_LOSS_PCT']/100))
         if dist<=0 or budget<=0: return s
@@ -58,7 +59,7 @@ def report(s):
         equity+=t['pnl']; peak=max(peak,equity); dd=max(dd,peak-equity)
         for a in t['agents']:
             x=agents.setdefault(a,dict(trades=0,pnl=0.,wins=0)); x['trades']+=1; x['pnl']+=t['pnl']; x['wins']+=int(t['pnl']>0)
-    return dict(status='Connected',risk_per_trade_pct=config()['PAPER_RISK_PCT'],daily_loss_limit_pct=config()['PAPER_DAILY_LOSS_PCT'],settings=config(),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',learning='Collecting observational results; no automatic weight changes')
+    return dict(status='Connected',risk_per_trade_pct=config(s)['PAPER_RISK_PCT'],daily_loss_limit_pct=config(s)['PAPER_DAILY_LOSS_PCT'],settings=config(s),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',learning='Collecting observational results; no automatic weight changes')
 def record(sup,bid,ask,now,bar,fresh,macro):
     global STATUS,CACHE
     with LOCK:
@@ -76,3 +77,20 @@ def record(sup,bid,ask,now,bar,fresh,macro):
             STATUS=report(CACHE)
         except Exception as e: STATUS={'status':'Memory unavailable: '+type(e).__name__}
 def status(): return dict(STATUS)
+
+# Same lock and ledger as the feed writer; no separate database writer.
+EDITABLE={'PAPER_RISK_PCT','PAPER_DAILY_LOSS_PCT','PAPER_MIN_LOT','PAPER_MAX_LOT','PAPER_RR'}
+def update_risk(values):
+    global CACHE,STATUS
+    with LOCK:
+        if CACHE is None: raise RuntimeError('Wait for connected memory')
+        if os.getenv('PAPER_ENABLED')=='true' or CACHE.get('open'): raise RuntimeError('Disable paper and close open position first')
+        if set(values)!=EDITABLE: raise ValueError('All five fields required')
+        if any(type(v) not in (int,float) or not math.isfinite(v) for v in values.values()): raise ValueError('Finite numbers required')
+        s=copy.deepcopy(CACHE); s['risk_settings']=dict(values); c=config(s)
+        if not 0<c['PAPER_RISK_PCT']<=10 or not 0<c['PAPER_DAILY_LOSS_PCT']<=20 or not 1<=c['PAPER_RR']<=5: raise ValueError('Outside demo bounds')
+        step=c['PAPER_LOT_STEP']
+        if not .01<=c['PAPER_MIN_LOT']<=c['PAPER_MAX_LOT']<=100 or any(abs(c[k]/step-round(c[k]/step))>1e-7 for k in ('PAPER_MIN_LOT','PAPER_MAX_LOT')): raise ValueError('Invalid lot bounds or step')
+        audit=s.setdefault('risk_audit',[]); audit.append(dict(time=time.time(),before=config(CACHE),after=c)); s['risk_audit']=audit[-100:]
+        request('PATCH',{'payload':s}); CACHE=s; STATUS=report(s)
+        return STATUS

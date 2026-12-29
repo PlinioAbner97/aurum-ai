@@ -6,7 +6,7 @@ from collections import deque
 import math
 import threading
 from macro import worker, snapshot, gate
-from memory import record, status as memory_status
+from memory import record, status as memory_status, update_risk
 log=deque(maxlen=50)
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
@@ -77,3 +77,12 @@ def feed(data:Feed, x_bridge_token:str=Header(default='')):
     state.update(supervisor=sup,setup=setup,status='Feed received' if fresh else 'Market data stale',received=time.time(),symbol=data.symbol,bid=data.bid,ask=data.ask,spread=round(data.ask-data.bid,4),agents=agents,bias=bias if fresh else 'NEUTRAL',signal='NO TRADE')
     record(sup,data.bid,data.ask,time.time(),data.frames['M5'][-1].time if data.frames.get('M5') else 0,fresh,macro)
     return {'ok':True}
+
+@app.post('/api/risk-settings')
+def save_risk(values:dict, x_admin_token:str=Header(default='')):
+    token=os.getenv('RISK_ADMIN_TOKEN','')
+    if not token or not secrets.compare_digest(token,x_admin_token): raise HTTPException(401,'Invalid admin token')
+    try: return update_risk(values)
+    except ValueError as e: raise HTTPException(422,str(e))
+    except RuntimeError as e: raise HTTPException(409,str(e))
+    except Exception: raise HTTPException(503,'Settings not confirmed; check memory connection')
