@@ -6,6 +6,7 @@ from collections import deque
 import math
 import threading
 from macro import worker, snapshot, gate
+from memory import record, status as memory_status
 log=deque(maxlen=50)
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
@@ -37,6 +38,7 @@ def read():
     s=dict(state)
     if time.time()-s.get('received',0)>90: s.update(status='Feed offline or stale',signal='NO TRADE',setup=None,bias='NEUTRAL',agents=[],supervisor={'decision':'WAIT','reason':'Feed offline or stale','agents':[],'log':[]})
     s['macro']=snapshot()
+    s['memory']=memory_status()
     if s.get('supervisor') and s['macro']['blocked'] and s['supervisor'].get('decision') in ('BUY','SELL'):
         s['supervisor']=gate(dict(s['supervisor']),s['macro']); s['setup']=None
     return s
@@ -65,11 +67,13 @@ def feed(data:Feed, x_bridge_token:str=Header(default='')):
     fresh=len(valid)==4 and all(data.frames.get(tf) and 0<=time.time()-data.frames[tf][-1].time<=seconds for tf,seconds in [('M5',900),('M15',2700),('H1',10800),('H4',43200)])
     bias=votes[0] if len(votes)==3 and len(set(votes))==1 else 'NEUTRAL'
     sup=decide(frames,data.bid,data.ask,fresh,time.time())
-    sup=gate(sup,snapshot())
+    macro=snapshot()
+    sup=gate(sup,macro)
     setup=sup['setup']
     signature=(sup['decision'],sup['reason'])
     if not log or tuple(log[-1]['signature'])!=signature:
         log.append(dict(time=int(time.time()),signature=signature,decision=sup['decision'],reason=sup['reason']))
     sup['log']=list(log)
     state.update(supervisor=sup,setup=setup,status='Feed received' if fresh else 'Market data stale',received=time.time(),symbol=data.symbol,bid=data.bid,ask=data.ask,spread=round(data.ask-data.bid,4),agents=agents,bias=bias if fresh else 'NEUTRAL',signal='NO TRADE')
+    record(sup,data.bid,data.ask,time.time(),data.frames['M5'][-1].time if data.frames.get('M5') else 0,fresh,macro)
     return {'ok':True}
