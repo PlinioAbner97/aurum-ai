@@ -1,5 +1,6 @@
 """Single-worker paper research ledger, persisted atomically as one JSON document."""
 import os,json,time,threading,math,copy
+from learning import analyze
 from urllib.request import Request,urlopen
 from datetime import datetime,timezone
 LOCK=threading.Lock()
@@ -51,7 +52,7 @@ def advance(s,sup,bid,ask,now,bar,fresh,macro):
         lots=round(math.floor(min(c['PAPER_MAX_LOT'],budget/per_lot,s['balance']/(margin_per_lot+per_lot))/step+1e-10)*step,8)
         if lots>=minimum and lots>0:
             tp=entry+sign*(c['PAPER_RR']*per_lot/contract+slip+commission/contract)
-            s['open']=dict(side=side,entry=entry,sl=sl,tp=tp,units=lots*contract,lots=lots,risk=per_lot*lots,margin=margin_per_lot*lots,commission=commission*lots,slippage=slip,opened=now,agents=[a['timeframe']+' '+a['name'] for a in sup['agents'] if a['eligible'] and a['vote']==side])
+            s['open']=dict(side=side,entry=entry,sl=sl,tp=tp,units=lots*contract,lots=lots,risk=per_lot*lots,margin=margin_per_lot*lots,commission=commission*lots,slippage=slip,opened=now,sessions=list(sup.get('session',[])),regimes=dict(sup.get('regimes',{})),agents=[a['timeframe']+' '+a['name'] for a in sup['agents'] if a['eligible'] and a['vote']==side])
     return s
 def report(s):
     trades=s['trades']; peak=s.get('initial_balance',50.); equity=peak; dd=0.; agents={}
@@ -59,7 +60,7 @@ def report(s):
         equity+=t['pnl']; peak=max(peak,equity); dd=max(dd,peak-equity)
         for a in t['agents']:
             x=agents.setdefault(a,dict(trades=0,pnl=0.,wins=0)); x['trades']+=1; x['pnl']+=t['pnl']; x['wins']+=int(t['pnl']>0)
-    return dict(archived_sessions=len(s.get("capital_archives",[])),status='Connected',risk_per_trade_pct=config(s)['PAPER_RISK_PCT'],daily_loss_limit_pct=config(s)['PAPER_DAILY_LOSS_PCT'],settings=config(s),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',learning='Collecting observational results; no automatic weight changes')
+    return dict(adaptive=analyze(s),archived_sessions=len(s.get("capital_archives",[])),status='Connected',risk_per_trade_pct=config(s)['PAPER_RISK_PCT'],daily_loss_limit_pct=config(s)['PAPER_DAILY_LOSS_PCT'],settings=config(s),initial_balance=s.get('initial_balance',50.),balance=s['balance'],closed=len(trades),wins=sum(t['pnl']>0 for t in trades),drawdown=round(dd,4),open=s['open'],decisions=len(s['decisions']),recent=s['decisions'][-10:],agents=agents,paper_enabled=os.getenv('PAPER_ENABLED')=='true',learning='Collecting observational results; no automatic weight changes')
 def record(sup,bid,ask,now,bar,fresh,macro):
     global STATUS,CACHE
     with LOCK:
