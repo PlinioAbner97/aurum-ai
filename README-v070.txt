@@ -1,0 +1,2 @@
+AURUM NEXUS v0.7 — Virtual Office
+Replace static/index.html from v0.6.5 and add static/office.js. Keep all other files. No backend changes. Deploy Render and hard refresh. Open AI Virtual Office. Rotate, zoom, select departments. Live observations from /api/state only while tab visible. Canvas projected 3D, not a WebGL walkable world. Decorative avatars. No order execution or risk changes. Keep PAPER_ENABLED=false. Browser and Render testing pending.
