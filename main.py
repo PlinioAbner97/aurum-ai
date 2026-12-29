@@ -5,10 +5,10 @@ from supervisor import decide
 from collections import deque
 import math
 import threading
-from macro import worker, snapshot, gate
+from macro import worker, snapshot, gate, ingest_bridge_calendar
 from memory import record, status as memory_status
 log=deque(maxlen=50)
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -42,6 +42,18 @@ def read():
     if s.get('supervisor') and s['macro']['blocked'] and s['supervisor'].get('decision') in ('BUY','SELL'):
         s['supervisor']=gate(dict(s['supervisor']),s['macro']); s['setup']=None
     return s
+@app.post('/api/calendar/bls')
+async def calendar_bls(request:Request, x_bridge_token:str=Header(default='')):
+    token=os.getenv('BRIDGE_TOKEN','')
+    if not token or not secrets.compare_digest(token,x_bridge_token): raise HTTPException(401,'Invalid token')
+    raw=bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw)>2_000_000: raise HTTPException(413,'Calendar too large')
+    try: count=ingest_bridge_calendar(bytes(raw))
+    except (ValueError, KeyError, UnicodeError) as exc: raise HTTPException(422,str(exc)[:200])
+    return {'ok':True,'events':count}
+
 @app.post('/api/feed')
 def feed(data:Feed, x_bridge_token:str=Header(default='')):
     token=os.getenv('BRIDGE_TOKEN','')
