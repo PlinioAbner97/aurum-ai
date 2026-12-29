@@ -1,0 +1,2 @@
+AURUM NEXUS v0.6.4.1 — Neon Evolution
+Replace static/index.html and static/nexus.js; add static/neon.js. Upload to GitHub and deploy Render. No backend or environment changes. The neural sphere is a decorative projected 3D network, not actual agent activity. Price history remains sampled bid, not candles. Risk calculator remains local. Keep paper trading disabled while validating. No external packages needed. JavaScript syntax checked; browser and live integration not tested.
