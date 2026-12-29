@@ -1,0 +1,1 @@
+Replace memory.py in repository root. Paper risk 5% of balance, daily loss budget 10% of UTC day starting balance. Keep PAPER_ENABLED=false pending verification. Existing ledger retained; no SQL changes. Limits are planned risk, not guaranteed fills. No weekly or drawdown stop added. Margin, commissions and slippage not modeled.
