@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.request import Request,urlopen
 
 def snapshot(path,scenario):
-    p=Path(path).resolve(); observed=p.stat().st_mtime
+    p=Path(path).resolve(); observed=0; heartbeat=None
     with sqlite3.connect(p.as_uri()+'?mode=rw',uri=True,timeout=30) as db:
         # rw lets SQLite recover an interrupted write; query_only blocks SQL writes.
         db.execute('PRAGMA query_only=ON')
@@ -17,7 +17,10 @@ def snapshot(path,scenario):
                     pnl=e['pnl']; wins+=pnl>0; gross+=max(0,pnl); loss+=max(0,-pnl)
                 if kind=='reject': reasons[e['reason']]=reasons.get(e['reason'],0)+1
             books.append(dict(mode=mode,balance=s['balance'],equity=s.get('equity',s['balance']),dd=s['dd'],closed=s['closed'],position=s['pos'],wins=wins,pf=gross/loss if loss else None,rejections=reasons))
-        return dict(scenario=scenario,observed=observed,capital=config[1],risk=config[2],minimum=config[3],books=books)
+        if db.execute("select 1 from sqlite_master where type='table' and name='heartbeat'").fetchone():
+            row=db.execute('select value from heartbeat where id=1').fetchone()
+            if row: heartbeat=json.loads(row[0]); observed=heartbeat['observed']
+        return dict(scenario=scenario,observed=observed,heartbeat=heartbeat,capital=config[1],risk=config[2],minimum=config[3],books=books)
 
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--once',action='store_true'); a=p.parse_args()
