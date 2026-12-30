@@ -14,6 +14,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from pathlib import Path
 app=FastAPI(title='Aurum AI — research only')
+from shadow_api import router as shadow_router
+app.include_router(shadow_router)
 @app.on_event('startup')
 def start_macro():
     threading.Thread(target=worker,daemon=True).start()
