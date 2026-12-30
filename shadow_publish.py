@@ -1,11 +1,13 @@
-"""Read-only SQLite telemetry; never connects to MT5 or sends orders."""
+"""SQLite telemetry that only queries; never connects to MT5 or sends orders."""
 import os,time,json,sqlite3,argparse
 from pathlib import Path
 from urllib.request import Request,urlopen
 
 def snapshot(path,scenario):
     p=Path(path).resolve(); observed=p.stat().st_mtime
-    with sqlite3.connect(p.as_uri()+'?mode=ro',uri=True,timeout=5) as db:
+    with sqlite3.connect(p.as_uri()+'?mode=rw',uri=True,timeout=30) as db:
+        # rw lets SQLite recover an interrupted write; query_only blocks SQL writes.
+        db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN'); config=json.loads(db.execute('select value from config where id=1').fetchone()[0]); books=[]
         for mode,raw in db.execute('select mode,state from books'):
             s=json.loads(raw); counts={}; wins=0; gross=loss=0.; reasons={}
