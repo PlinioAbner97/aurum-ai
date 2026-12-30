@@ -1,0 +1,2 @@
+AURUM NEXUS 0.9.1 / Virtual Office 2.0
+Replace static/index.html and static/office.js; add static/office2.css. Keep all other files. Native WebGL, no CDN. Drag to orbit, select station, Focus or Overview. Read-only API telemetry; geometry, screen bars and avatars illustrative. No broker execution changes. Keep PAPER_ENABLED=false. Pending bridge, calendar and backtests. If WebGL unavailable use directory. CEO station is decorative, not administrative access.
